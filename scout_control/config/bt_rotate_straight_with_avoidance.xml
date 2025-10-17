@@ -1,0 +1,50 @@
+<!--
+  自定义BT：导航到单点（带周期重规划与恢复），控制器侧已配置“先转后走”。
+  说明：
+  - 避障由全局/局部代价地图 + NavFn 规划 + 控制器调速完成；
+  - 直线段尽量“先旋转再直走”，转弯时停止线速度（依赖RPP参数 use_rotate_to_heading=true 等）。
+-->
+<root main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="6" name="NavigateRecovery">
+      <PipelineSequence name="NavigateWithReplanning">
+        <!-- 默认 Nav2 行为：允许规划器自行选择最优路径 -->
+        <RecoveryNode number_of_retries="1" name="ComputePathToPose">
+          <Sequence name="ComputeGlobalPath">
+            <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"/>
+          </Sequence>
+          <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
+        </RecoveryNode>
+
+        <!-- 进入跟随前：角度/TF判定 + 等待，确保未对准时绝不进入跟随 -->
+        <RecoveryNode number_of_retries="1" name="FollowPath">
+          <Sequence>
+            <!-- TF可用性（map->base_link） -->
+            <TransformAvailable target_frame="base_link" source_frame="map" timeout="2.0"/>
+            <!-- 角度误差由RPP的 rotate_to_heading_min_angle 严格控制，这里增加短暂停顿作为门槛 -->
+            <Wait wait_duration="2"/>
+            <FollowPath path="{path}" controller_id="FollowPath"/>
+          </Sequence>
+          <ClearEntireCostmap name="ClearLocalCostmap-Context" service_name="local_costmap/clear_entirely_local_costmap"/>
+        </RecoveryNode>
+      </PipelineSequence>
+
+      <!-- 常规恢复策略：清地图 / 原地小转 / 等待 / 后退 -->
+      <ReactiveFallback name="RecoveryFallback">
+        <GoalUpdated/>
+        <RoundRobin name="RecoveryActions">
+          <Sequence name="ClearingActions">
+            <ClearEntireCostmap name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_entirely_local_costmap"/>
+            <ClearEntireCostmap name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_entirely_global_costmap"/>
+          </Sequence>
+          <Spin spin_dist="1.57"/>
+          <Wait wait_duration="5"/>
+          <BackUp backup_dist="0.30" backup_speed="0.05"/>
+        </RoundRobin>
+      </ReactiveFallback>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>
+
+
+
